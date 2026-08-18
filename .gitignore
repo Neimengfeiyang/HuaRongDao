@@ -1,0 +1,7 @@
+# WorkBuddy 项目数据（非源码）
+.workbuddy/
+
+# 开发过程辅助文件（非网页应用本体）
+_extracted.js
+_test.js
+核心方案敲定.md
