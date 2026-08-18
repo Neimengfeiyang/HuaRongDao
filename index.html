@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>华容道 · 自动求解器</title>
+<style>
+  :root{
+    --board-w: min(92vw, 400px);
+    --cell-w: calc(var(--board-w) / 4);
+    --cell-h: calc(var(--board-w) / 4);
+  }
+  *{ box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+  html,body{ height:100%; }
+  body{
+    font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    background:linear-gradient(160deg,#f6f1e7 0%,#efe6d6 100%);
+    color:#2b2b2b;
+    display:flex; flex-direction:column; align-items:center;
+    padding:14px 10px 30px; min-height:100vh;
+  }
+  header{ text-align:center; margin-bottom:12px; }
+  header h1{ font-size:22px; letter-spacing:2px; }
+  header .sub{ font-size:13px; color:#7a7267; margin-top:4px; }
+
+  /* ========== 棋盘 ========== */
+  .board-wrap{ position:relative; }
+  #board{
+    position:relative;
+    width:var(--board-w); height:calc(var(--board-w) * 1.25);
+    background:#d9b380;
+    border:3px solid #8a5a2b; border-radius:10px;
+    box-shadow:0 6px 18px rgba(90,60,20,.35), inset 0 0 0 1px #b98d54;
+    overflow:hidden;
+    touch-action:none; user-select:none; -webkit-user-select:none;
+  }
+  /* 网格线（背景层） */
+  .grid-layer{ position:absolute; inset:0; pointer-events:none; }
+  .grid-layer .gcell{
+    position:absolute; border:1px solid rgba(120,75,30,.28);
+  }
+  /* 出口标记（底部中间两格） */
+  .exit-mark{
+    position:absolute; left:25%; bottom:0; width:50%; height:8px;
+    background:rgba(255,255,255,.75); border-radius:4px 4px 0 0;
+    box-shadow:0 0 8px rgba(255,215,0,.8);
+    pointer-events:none; z-index:2;
+  }
+  /* 棋子 */
+  .piece{
+    position:absolute; z-index:3;
+    display:flex; align-items:center; justify-content:center;
+    border-radius:7px; color:#fff; font-weight:700;
+    text-shadow:0 1px 2px rgba(0,0,0,.35);
+    border:1px solid rgba(0,0,0,.18);
+    box-shadow:0 3px 6px rgba(0,0,0,.28);
+    cursor:grab; touch-action:none;
+    transition:left .18s ease, top .18s ease, box-shadow .15s;
+    font-size:calc(var(--cell-w) * 0.28);
+    letter-spacing:1px;
+  }
+  .piece.dragging{ transition:none; z-index:5; box-shadow:0 8px 16px rgba(0,0,0,.4); cursor:grabbing; }
+  .piece.selected{ outline:3px dashed #fff; outline-offset:-3px; box-shadow:0 0 0 4px #f39c12; }
+  .piece.type-A{ background:linear-gradient(145deg,#e0554f,#c0392b); }
+  .piece.type-B{ background:linear-gradient(145deg,#f0932b,#e67e22); }
+  .piece.type-V{ background:linear-gradient(145deg,#2ecc71,#27ae60); }
+  .piece.type-S{ background:linear-gradient(145deg,#4aa3df,#2980b9); }
+  /* 移动高亮：变色 + 闪烁 */
+  .piece.move-flash{
+    background:#f7d233 !important;
+    color:#5a4300 !important; text-shadow:none !important;
+    animation:flash .55s ease-in-out 2;
+  }
+  @keyframes flash{
+    0%,100%{ box-shadow:0 0 0 5px #f7d233, 0 3px 6px rgba(0,0,0,.3); }
+    50%{ box-shadow:0 0 0 12px rgba(247,210,51,.25), 0 3px 6px rgba(0,0,0,.3); }
+  }
+  /* 求解中禁用的棋盘遮罩 */
+  .board-mask{
+    position:absolute; inset:0; background:rgba(0,0,0,.12);
+    display:flex; align-items:center; justify-content:center; z-index:6;
+    border-radius:8px; backdrop-filter:blur(1px);
+  }
+  .board-mask span{
+    background:rgba(40,40,40,.85); color:#fff; padding:8px 16px; border-radius:20px; font-size:13px;
+  }
+
+  /* ========== 工具栏 ========== */
+  .toolbar{
+    width:var(--board-w); display:flex; flex-wrap:wrap; gap:8px;
+    margin-top:12px; justify-content:center;
+  }
+  .tool-group{ display:flex; gap:6px; flex-wrap:wrap; justify-content:center; }
+  button{
+    font-family:inherit; font-size:14px; padding:8px 12px; border-radius:9px;
+    border:1px solid #c9bda9; background:#fff; color:#3a352e;
+    cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,.08);
+    transition:background .15s, transform .1s;
+  }
+  button:hover{ background:#f3ead9; }
+  button:active{ transform:scale(.96); }
+  button.primary{ background:#27ae60; border-color:#1e8449; color:#fff; font-weight:700; }
+  button.primary:hover{ background:#2ecc71; }
+  button.danger{ background:#e74c3c; border-color:#c0392b; color:#fff; }
+  button.solving{ background:#f39c12; border-color:#d68910; }
+  .type-btn.swatch{ display:flex; align-items:center; gap:6px; }
+  .type-btn.active{ outline:3px solid #2b2b2b; outline-offset:-2px; }
+  .swatch-dot{ width:14px; height:14px; border-radius:3px; display:inline-block; }
+  .dot-A{ background:#c0392b; } .dot-B{ background:#e67e22; } .dot-V{ background:#27ae60; } .dot-S{ background:#2980b9; }
+
+  .solve-bar{ border-top:1px dashed #c9bda9; padding-top:12px; }
+  .step-info{ font-size:14px; font-weight:700; color:#8a5a2b; align-self:center; min-width:110px; text-align:center; }
+  .step-info.done{ color:#27ae60; }
+
+  /* ========== 提示条 ========== */
+  .hint{
+    width:var(--board-w); margin-top:10px; min-height:22px;
+    font-size:13px; color:#6d6459; text-align:center; line-height:1.5;
+  }
+  #toast{
+    position:fixed; left:50%; bottom:34px; transform:translateX(-50%) translateY(20px);
+    background:rgba(35,35,35,.92); color:#fff; padding:10px 20px; border-radius:22px;
+    font-size:14px; opacity:0; pointer-events:none; transition:all .25s; z-index:99;
+    max-width:88vw; text-align:center;
+  }
+  #toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+  #toast.win{ background:#1e8449; font-size:17px; font-weight:700; }
+
+  /* 手机纵向布局优化 */
+  @media (max-width:480px){
+    header h1{ font-size:19px; }
+    button{ padding:9px 10px; font-size:13px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧩 华容道 · 自动求解器</h1>
+  <p class="sub">拖拽 / 点击摆放棋子 → 求解 → 下一步逐步解开</p>
+</header>
+
+<main style="display:flex; flex-direction:column; align-items:center;">
+  <!-- 棋盘 -->
+  <div class="board-wrap">
+    <div id="board">
+      <div class="grid-layer" id="gridLayer"></div>
+      <div class="exit-mark"></div>
+    </div>
+    <div class="board-mask" id="boardMask" style="display:none;"><span>求解中…</span></div>
+  </div>
+
+  <div class="hint" id="hint">提示：选好棋子类型后点击空白格放置；点击棋子选中，可拖动或用方向键移动，Delete 删除。</div>
+
+  <!-- 编辑工具栏 -->
+  <section class="toolbar" id="editBar">
+    <div class="tool-group" id="typeGroup">
+      <button class="type-btn swatch active" data-type="A"><span class="swatch-dot dot-A"></span>曹操 2×2</button>
+      <button class="type-btn swatch" data-type="B"><span class="swatch-dot dot-B"></span>横将 2×1</button>
+      <button class="type-btn swatch" data-type="V"><span class="swatch-dot dot-V"></span>竖将 1×2</button>
+      <button class="type-btn swatch" data-type="S"><span class="swatch-dot dot-S"></span>小兵 1×1</button>
+    </div>
+    <div class="tool-group">
+      <button id="btnDelete" title="删除选中的棋子">🗑 删除</button>
+      <button id="btnClear">清空棋盘</button>
+    </div>
+    <div class="tool-group">
+      <button id="btnPreset">📋 横刀立马</button>
+      <button id="btnMirror">🔁 横刀(镜像)</button>
+      <button id="btnRandom">🎲 随机可解局</button>
+      <button id="btnSave">💾 保存</button>
+      <button id="btnLoad">📂 读取</button>
+    </div>
+  </section>
+
+  <!-- 求解 / 演示工具栏 -->
+  <section class="toolbar solve-bar">
+    <button id="btnSolve" class="primary">求解</button>
+    <button id="btnPrev">◀ 上一步</button>
+    <button id="btnNext" class="primary">下一步 ▶</button>
+    <button id="btnAuto">▶ 自动播放</button>
+    <button id="btnReset">↺ 重置局面</button>
+    <span class="step-info" id="stepInfo">未求解</span>
+  </section>
+</main>
+
+<div id="toast"></div>
+
+<script>
+/* ==================== 核心：数据 & 渲染 & 编辑交互 ==================== */
+const ROWS=5, COLS=4;
+const DIRS={0:[-1,0],1:[1,0],2:[0,-1],3:[0,1]}; // 0上 1下 2左 3右
+const DIR_CH=['上','下','左','右'];
+const TYPE_META={
+  A:{w:2,h:2,label:'曹操'},
+  B:{w:2,h:1,label:'横将'},
+  V:{w:1,h:2,label:'竖将'},
+  S:{w:1,h:1,label:'小兵'}
+};
+
+let pieces=[], nextId=1, currentType='A', selectedId=null;
+let solved=null;        // {moves:[{pid,r,c}], total}  每步记录目标位置
+let pathIndex=-1;       // 已执行的步数索引（-1 = 一步未走）
+let initialPieces=null; // 求解时的局面快照
+let demoHistory=[];     // 演示中每步应用前的旧位置 {pid,r,c}（供回退）
+let dragging=null;      // {pid,startX,startY,moved,offsetX,offsetY}
+let autoTimer=null;
+let solving=false;
+
+const boardEl=document.getElementById('board');
+const gridLayer=document.getElementById('gridLayer');
+const hintEl=document.getElementById('hint');
+const stepInfoEl=document.getElementById('stepInfo');
+const boardMask=document.getElementById('boardMask');
+let toastTimer=null;
+
+function toast(msg, win=false){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.classList.toggle('win',win); t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>t.classList.remove('show'), win?3200:2200);
+}
+function charForId(id){ return id<=9 ? String(id) : String.fromCharCode(87+id); }
+function idForChar(ch){
+  if(ch==='0') return 0;
+  const n=Number(ch);
+  if(!isNaN(n)) return n;
+  return ch.charCodeAt(0)-87;
+}
+function cellIdx(r,c){ return r*COLS+c; }
+
+/* 矩形相交检测（excludeId 表示跳过某个棋子，用于移动时排除自身） */
+function canPlace(p,r,c,excludeId){
+  if(r<0||c<0||r+p.h>ROWS||c+p.w>COLS) return false;
+  for(const q of pieces){
+    if(q.id===excludeId) continue;
+    if(r < q.r+q.h && r+p.h > q.r && c < q.c+q.w && c+p.w > q.c) return false;
+  }
+  return true;
+}
+function findPiece(id){ return pieces.find(p=>p.id===id); }
+
+/* 回放：找占据 (srcR,srcC) 的指定类型棋子（规范链源位置，精确无歧义）。
+   支持直线滑动与 L 形折线路径（先垂直后水平 / 先水平后垂直，任一畅通即可） */
+function findSlideable(type, srcR, srcC, r, c){
+  for(const p of pieces){
+    if(p.type!==type) continue;
+    if(p.r!==srcR || p.c!==srcC) continue;
+    const dr=Math.sign(r-p.r), dc=Math.sign(c-p.c);
+    if(dr===0 || dc===0){ // 直线滑动
+      const steps=Math.abs(r-p.r)+Math.abs(c-p.c);
+      let ok=true;
+      for(let s=1;s<=steps;s++){
+        if(!canPlace(p, p.r+dr*s, p.c+dc*s, p.id)){ ok=false; break; }
+      }
+      if(ok) return p;
+    }else{ // L 形折线：两条路径任一可行即可
+      let ok1=true; // 先垂直后水平
+      for(let s=1;s<=Math.abs(r-p.r);s++)
+        if(!canPlace(p, p.r+dr*s, p.c, p.id)){ ok1=false; break; }
+      if(ok1){
+        for(let s=1;s<=Math.abs(c-p.c);s++)
+          if(!canPlace(p, r, p.c+dc*s, p.id)){ ok1=false; break; }
+      }
+      let ok2=true; // 先水平后垂直
+      for(let s=1;s<=Math.abs(c-p.c);s++)
+        if(!canPlace(p, p.r, p.c+dc*s, p.id)){ ok2=false; break; }
+      if(ok2){
+        for(let s=1;s<=Math.abs(r-p.r);s++)
+          if(!canPlace(p, p.r+dr*s, c, p.id)){ ok2=false; break; }
+      }
+      if(ok1||ok2) return p;
+    }
+  }
+  return null;
+}
+
+function renderGrid(){
+  gridLayer.innerHTML='';
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+    const d=document.createElement('div');
+    d.className='gcell';
+    d.style.left=(c/COLS*100)+'%'; d.style.top=(r/ROWS*100)+'%';
+    d.style.width=(100/COLS)+'%'; d.style.height=(100/ROWS)+'%';
+    gridLayer.appendChild(d);
+  }
+}
+
+function render(){
+  boardEl.querySelectorAll('.piece').forEach(el=>el.remove());
+  const movePid = (solved && pathIndex>=0) ? solved.moves[pathIndex].pid : null;
+  for(const p of pieces){
+    const el=document.createElement('div');
+    el.className='piece type-'+p.type;
+    el.dataset.id=p.id;
+    el.style.left=(p.c/COLS*100)+'%'; el.style.top=(p.r/ROWS*100)+'%';
+    el.style.width=(p.w/COLS*100)+'%'; el.style.height=(p.h/ROWS*100)+'%';
+    if(p.id===selectedId) el.classList.add('selected');
+    if(p.id===movePid) el.classList.add('move-flash');
+    el.textContent=TYPE_META[p.type].label;
+    boardEl.appendChild(el);
+  }
+  if(solved){
+    const cur=Math.max(pathIndex,0);
+    stepInfoEl.textContent='第 '+cur+' / '+solved.total+' 步';
+    if(pathIndex===solved.total-1) stepInfoEl.classList.add('done');
+    else stepInfoEl.classList.remove('done');
+  }
+}
+
+/* ---------- 编辑操作 ---------- */
+function tryPlace(type,r,c){
+  const meta=TYPE_META[type];
+  const p={id:nextId++, type, w:meta.w, h:meta.h, r, c};
+  if(!canPlace(p,r,c)){
+    toast('该位置放不下，或已被占用');
+    return false;
+  }
+  pieces.push(p); selectedId=p.id; render();
+  return true;
+}
+function deleteSelected(){
+  if(selectedId==null) return;
+  pieces=pieces.filter(p=>p.id!==selectedId);
+  selectedId=null; render();
+}
+function clearBoard(){
+  pieces=[]; nextId=1; selectedId=null;
+  resetSolveState(); render();
+}
+function clearAuto(){
+  if(autoTimer){ clearInterval(autoTimer); autoTimer=null; }
+  const b=document.getElementById('btnAuto');
+  if(b) b.textContent='▶ 自动播放';
+}
+function resetSolveState(){
+  solved=null; pathIndex=-1; initialPieces=null; demoHistory=[];
+  clearAuto();
+  stepInfoEl.textContent='未求解';
+  stepInfoEl.classList.remove('done');
+  boardMask.style.display='none';
+}
+
+/* ---------- 指针交互：点击放置 / 拖动移动 ---------- */
+boardEl.addEventListener('pointerdown', onDown);
+boardEl.addEventListener('pointermove', onMove);
+boardEl.addEventListener('pointerup', onUp);
+boardEl.addEventListener('pointercancel', onUp);
+
+function onDown(e){
+  if(solving || solved) return;   // 求解/演示中锁定编辑
+  const rect=boardEl.getBoundingClientRect();
+  const pieceEl=e.target.closest('.piece');
+  if(pieceEl){
+    const pid=Number(pieceEl.dataset.id);
+    selectedId=pid;
+    const p=findPiece(pid);
+    dragging={
+      pid, startX:e.clientX, startY:e.clientY, moved:false,
+      offsetX:e.clientX-rect.left-(p.c/COLS)*rect.width,
+      offsetY:e.clientY-rect.top-(p.r/ROWS)*rect.height
+    };
+    render();
+    try{ boardEl.setPointerCapture(e.pointerId); }catch(err){}
+  }else{
+    const r=Math.floor((e.clientY-rect.top)/rect.height*ROWS);
+    const c=Math.floor((e.clientX-rect.left)/rect.width*COLS);
+    tryPlace(currentType,r,c);
+  }
+}
+function onMove(e){
+  if(!dragging) return;
+  const dx=e.clientX-dragging.startX, dy=e.clientY-dragging.startY;
+  if(!dragging.moved && Math.hypot(dx,dy)<6) return;
+  dragging.moved=true;
+  const p=findPiece(dragging.pid);
+  if(!p) return;
+  const el=boardEl.querySelector('.piece[data-id="'+p.id+'"]');
+  if(!el) return;
+  const rect=boardEl.getBoundingClientRect();
+  let x=((e.clientX-rect.left)-dragging.offsetX)/rect.width*100;
+  let y=((e.clientY-rect.top)-dragging.offsetY)/rect.height*100;
+  x=Math.max(0, Math.min(100-(p.w/COLS)*100, x));
+  y=Math.max(0, Math.min(100-(p.h/ROWS)*100, y));
+  el.classList.add('dragging');
+  el.style.left=x+'%'; el.style.top=y+'%';
+}
+function onUp(e){
+  if(!dragging) return;
+  const d=dragging; dragging=null;
+  const p=findPiece(d.pid);
+  if(!p) return;
+  if(d.moved){
+    const el=boardEl.querySelector('.piece[data-id="'+p.id+'"]');
+    let x=parseFloat(el.style.left), y=parseFloat(el.style.top);
+    const r=Math.round(y/100*ROWS), c=Math.round(x/100*COLS);
+    if(r!==p.r || c!==p.c){
+      if(canPlace(p,r,c,p.id)){ p.r=r; p.c=c; }
+      else toast('目标位置无效，已弹回');
+    }
+  }
+  render();
+}
+
+/* ---------- 键盘：方向键移动选中棋子，Delete 删除 ---------- */
+document.addEventListener('keydown', e=>{
+  if(solving) return;
+  if(e.key==='Delete' && selectedId!=null){ deleteSelected(); return; }
+  if(selectedId==null) return;
+  const map={ArrowUp:0, ArrowDown:1, ArrowLeft:2, ArrowRight:3};
+  if(e.key in map){
+    e.preventDefault();
+    const p=findPiece(selectedId);
+    if(!p) return;
+    const dr=DIRS[map[e.key]][0], dc=DIRS[map[e.key]][1];
+    if(canPlace(p,p.r+dr,p.c+dc,p.id)){ p.r+=dr; p.c+=dc; render(); }
+  }
+});
+
+/* ---------- 类型选择 ---------- */
+document.querySelectorAll('.type-btn').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    currentType=btn.dataset.type;
+    document.querySelectorAll('.type-btn').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+  });
+});
+document.getElementById('btnDelete').addEventListener('click', deleteSelected);
+document.getElementById('btnClear').addEventListener('click', ()=>{
+  if(solved) resetSolveState();
+  clearBoard();
+});
+/* ==================== BFS 求解器（异步分片） ==================== */
+const MAX_STATES = 2000000;
+const TYPE_CH={'A':'a','B':'b','V':'v','S':'s'}; // 归一化字符（同类棋子等价去重）
+
+/* 一步可达目标：直线滑动 + L 形折线（折线算一步，官方 81 步口径）。
+   返回 [{r,c}]：棋子 i 从 pos 位置出发，一步可到达的所有目标位置。
+   折线支持「先垂直后水平」与「先水平后垂直」两种路径，全程不得撞到其它棋子。 */
+function allSlideTargets(pos, grid, staticInfo, n, i){
+  const w=staticInfo[i].w, h=staticInfo[i].h;
+  const r=pos[i*2], c=pos[i*2+1];
+  const res=[]; const seen=new Set();
+  function push(nr,nc){
+    if(nr===r&&nc===c) return;
+    const k=nr*4+nc;
+    if(seen.has(k)) return;
+    seen.add(k); res.push([nr,nc]);
+  }
+  /* ---- 直线：上 / 下 / 左 / 右 ---- */
+  for(let nr=r-1;nr>=0;nr--){
+    let ok=true;
+    for(let cc=c;cc<c+w;cc++) if(grid[nr*4+cc]!=='0'){ ok=false; break; }
+    if(!ok) break;
+    push(nr,c);
+  }
+  for(let nr=r+1;nr+h<=ROWS;nr++){
+    let ok=true;
+    for(let cc=c;cc<c+w;cc++) if(grid[(nr+h-1)*4+cc]!=='0'){ ok=false; break; }
+    if(!ok) break;
+    push(nr,c);
+  }
+  for(let nc=c-1;nc>=0;nc--){
+    let ok=true;
+    for(let rr=r;rr<r+h;rr++) if(grid[rr*4+nc]!=='0'){ ok=false; break; }
+    if(!ok) break;
+    push(r,nc);
+  }
+  for(let nc=c+1;nc+w<=COLS;nc++){
+    let ok=true;
+    for(let rr=r;rr<r+h;rr++) if(grid[rr*4+nc+w-1]!=='0'){ ok=false; break; }
+    if(!ok) break;
+    push(r,nc);
+  }
+  /* ---- L 形：先垂直滑到 (nr,c)，再水平滑 ---- */
+  const vReach=[];
+  for(let nr=r-1;nr>=0;nr--){
+    let ok=true;
+    for(let cc=c;cc<c+w;cc++) if(grid[nr*4+cc]!=='0'){ ok=false; break; }
+    if(!ok) break;
+    vReach.push(nr);
+  }
+  for(let nr=r+1;nr+h<=ROWS;nr++){
+    let ok=true;
+    for(let cc=c;cc<c+w;cc++) if(grid[(nr+h-1)*4+cc]!=='0'){ ok=false; break; }
+    if(!ok) break;
+    vReach.push(nr);
+  }
+  for(const nr of vReach){
+    for(let nc=c-1;nc>=0;nc--){
+      let ok=true;
+      for(let rr=nr;rr<nr+h;rr++) if(grid[rr*4+nc]!=='0'){ ok=false; break; }
+      if(!ok) break;
+      push(nr,nc);
+    }
+    for(let nc=c+1;nc+w<=COLS;nc++){
+      let ok=true;
+      for(let rr=nr;rr<nr+h;rr++) if(grid[rr*4+nc+w-1]!=='0'){ ok=false; break; }
+      if(!ok) break;
+      push(nr,nc);
+    }
+  }
+  /* ---- L 形：先水平滑到 (r,nc)，再垂直滑 ---- */
+  const hReach=[];
+  for(let nc=c-1;nc>=0;nc--){
+    let ok=true;
+    for(let rr=r;rr<r+h;rr++) if(grid[rr*4+nc]!=='0'){ ok=false; break; }
+    if(!ok) break;
+    hReach.push(nc);
+  }
+  for(let nc=c+1;nc+w<=COLS;nc++){
+    let ok=true;
+    for(let rr=r;rr<r+h;rr++) if(grid[rr*4+nc+w-1]!=='0'){ ok=false; break; }
+    if(!ok) break;
+    hReach.push(nc);
+  }
+  for(const nc of hReach){
+    for(let nr=r-1;nr>=0;nr--){
+      let ok=true;
+      for(let cc=nc;cc<nc+w;cc++) if(grid[nr*4+cc]!=='0'){ ok=false; break; }
+      if(!ok) break;
+      push(nr,nc);
+    }
+    for(let nr=r+1;nr+h<=ROWS;nr++){
+      let ok=true;
+      for(let cc=nc;cc<nc+w;cc++) if(grid[(nr+h-1)*4+cc]!=='0'){ ok=false; break; }
+      if(!ok) break;
+      push(nr,nc);
+    }
+  }
+  return res;
+}
+
+/* 规范化状态：同类型棋子按固定顺序占据排序后的位置，使每个等价类有唯一代表。
+   保证 BFS 的 parent 链严格一致，回放必然成功。 */
+function normPos(pos, staticInfo, n){
+  const np=pos.slice();
+  const groups={};
+  for(let i=0;i<n;i++){
+    const t=staticInfo[i].type;
+    (groups[t]=groups[t]||[]).push(i);
+  }
+  for(const t in groups){
+    const idxs=groups[t];
+    if(idxs.length<=1) continue;
+    const posList=idxs.map(i=>[np[i*2], np[i*2+1]]);
+    posList.sort((a,b)=> a[0]-b[0] || a[1]-b[1]);
+    for(let k=0;k<idxs.length;k++){
+      np[idxs[k]*2]=posList[k][0];
+      np[idxs[k]*2+1]=posList[k][1];
+    }
+  }
+  return np;
+}
+
+function solveBoard(){
+  if(solving) return;
+  if(pieces.length===0){ toast('棋盘是空的，先摆放棋子'); return; }
+  const cao=pieces.find(p=>p.type==='A' && p.w===2 && p.h===2);
+  if(!cao){ toast('必须包含一个 2×2 的曹操棋子'); return; }
+
+  const snapshot=pieces.map(p=>({...p}));
+  resetSolveState();
+  initialPieces=snapshot;
+
+  solving=true;
+  boardMask.style.display='flex';
+  const btnSolve=document.getElementById('btnSolve');
+  btnSolve.classList.add('solving'); btnSolve.textContent='求解中…';
+
+  const staticInfo=pieces.map(p=>({w:p.w,h:p.h,type:p.type}));
+  const staticIds=pieces.map(p=>p.id);
+  const n=pieces.length;
+  const caoIdx=pieces.findIndex(p=>p.type==='A');
+
+  const startRaw=new Int16Array(n*2);
+  pieces.forEach((p,i)=>{ startRaw[i*2]=p.r; startRaw[i*2+1]=p.c; });
+  const startPos=normPos(startRaw, staticInfo, n);
+
+  function buildGrid(pos){
+    const g=new Array(20).fill('0');
+    for(let i=0;i<n;i++){
+      const r=pos[i*2], c=pos[i*2+1];
+      const w=staticInfo[i].w, h=staticInfo[i].h;
+      const ch=charForId(staticIds[i]);
+      for(let rr=r;rr<r+h;rr++) for(let cc=c;cc<c+w;cc++) g[rr*4+cc]=ch;
+    }
+    return g;
+  }
+  /* 归一化 key：同类型棋子视为等价（华容道求解惯例，横刀立马 26.7 万状态） */
+  function posKey(pos){
+    const g=new Array(20).fill('0');
+    for(let i=0;i<n;i++){
+      const r=pos[i*2], c=pos[i*2+1];
+      const w=staticInfo[i].w, h=staticInfo[i].h;
+      const ch=TYPE_CH[staticInfo[i].type];
+      for(let rr=r;rr<r+h;rr++) for(let cc=c;cc<c+w;cc++) g[rr*4+cc]=ch;
+    }
+    return g.join('');
+  }
+  function isWin(pos){
+    return pos[caoIdx*2]===3 && pos[caoIdx*2+1]===1;
+  }
+
+  const startKey=posKey(startPos);
+  const visited=new Set([startKey]);
+  const parent=new Map(); // key -> {prev, pid, dir}
+  const queue=[startPos];
+  let head=0, explored=0;
+
+  function finish(finalKey){
+    const moves=[];
+    let k=finalKey;
+    while(parent.has(k)){
+      const rec=parent.get(k);
+      moves.push({type:rec.type, srcR:rec.srcR, srcC:rec.srcC, r:rec.r, c:rec.c});
+      k=rec.prev;
+    }
+    moves.reverse();
+    solving=false;
+    boardMask.style.display='none';
+    btnSolve.classList.remove('solving'); btnSolve.textContent='求解';
+    solved={moves, total:moves.length};
+    pathIndex=-1;
+    render();
+    if(moves.length===0){
+      hintEl.textContent='🎉 曹操已经在出口，无需移动！';
+      toast('当前局面已经解开啦', true);
+    }else{
+      hintEl.textContent='✅ 找到 '+moves.length+' 步最优解！点击「下一步」开始演示';
+      toast('已找到 '+moves.length+' 步最优解', true);
+    }
+  }
+  function fail(reason){
+    solving=false;
+    boardMask.style.display='none';
+    btnSolve.classList.remove('solving'); btnSolve.textContent='求解';
+    pieces=initialPieces;
+    initialPieces=null;
+    render();
+    hintEl.textContent=reason;
+    toast(reason);
+  }
+
+  function step(){
+    if(isWin(startPos)){ finish(startKey); return; }
+    const t0=performance.now();
+    while(head<queue.length && performance.now()-t0<40){
+      const pos=queue[head++];
+      const key=posKey(pos);
+      const grid=buildGrid(pos);
+      explored++;
+      if(explored>MAX_STATES){ fail('搜索空间过大，未找到解（已探索 '+explored.toLocaleString()+' 个局面）'); return; }
+      for(let i=0;i<n;i++){
+        const slides=allSlideTargets(pos, grid, staticInfo, n, i);
+        for(let s=0;s<slides.length;s++){
+          const np=pos.slice();
+          np[i*2]=slides[s][0]; np[i*2+1]=slides[s][1];
+          const npn=normPos(np, staticInfo, n);
+          const nk=posKey(npn);
+          if(visited.has(nk)) continue;
+          visited.add(nk);
+          parent.set(nk,{prev:key, type:staticInfo[i].type, srcR:pos[i*2], srcC:pos[i*2+1], r:slides[s][0], c:slides[s][1]});
+          if(isWin(npn)){ finish(nk); return; }
+          queue.push(npn);
+        }
+      }
+    }
+    if(head<queue.length){
+      hintEl.textContent='⏳ 正在搜索最优解… 已探索 '+explored.toLocaleString()+' 个局面';
+      setTimeout(step, 0);
+    }else{
+      fail('❌ 当前局面无解（已探索全部 '+explored.toLocaleString()+' 个可达局面）');
+    }
+  }
+  setTimeout(step, 30);
+}
+/* ==================== 演示控制 ==================== */
+function nextStep(){
+  if(solving) return;
+  if(!solved){ toast('请先点击「求解」'); return; }
+  if(solved.total===0){ toast('当前局面已解开，无需移动'); return; }
+  if(pathIndex>=solved.total-1){ toast('🎉 已经解完啦！'); return; }
+  pathIndex++;
+  const mv=solved.moves[pathIndex];
+  const p=findSlideable(mv.type, mv.srcR, mv.srcC, mv.r, mv.c);
+  if(!p){ toast('演示异常，请重新求解'); return; }
+  demoHistory.push({pid:p.id, r:p.r, c:p.c});
+  const dr=mv.r-p.r, dc=mv.c-p.c;
+  p.r=mv.r; p.c=mv.c;
+  render();
+  let desc;
+  if(dr!==0 && dc!==0){
+    const vd=dr<0?'上':'下', hd=dc<0?'左':'右';
+    desc=(TYPE_META[p.type].label)+' 折线移动（'+vd+Math.abs(dr)+'格，'+hd+Math.abs(dc)+'格）⭐';
+  }else{
+    const dirL = dr<0?'上' : (dr>0?'下' : (dc<0?'左' : '右'));
+    const dist=Math.abs(dr)+Math.abs(dc);
+    desc=(TYPE_META[p.type].label)+' 向'+dirL+'移动'+(dist>1 ? ' '+dist+' 格 ⭐' : ' ⭐');
+  }
+  hintEl.textContent='第 '+pathIndex+' 步：'+desc;
+  if(pathIndex===solved.total-1){
+    toast('🎉 曹操成功出逃！共 '+solved.total+' 步', true);
+  }
+}
+function prevStep(){
+  if(solving) return;
+  if(!solved){ toast('请先求解'); return; }
+  if(pathIndex<0){ toast('已回到初始局面'); return; }
+  const rec=demoHistory.pop();
+  if(rec){
+    const p=findPiece(rec.pid);
+    if(p){ p.r=rec.r; p.c=rec.c; }
+  }
+  pathIndex--;
+  render();
+  hintEl.textContent='已回退到第 '+Math.max(pathIndex,0)+' 步';
+}
+function resetBoard(){
+  if(initialPieces && pieces.length){
+    pieces=initialPieces.map(p=>({...p}));
+    resetSolveState();
+    render();
+    hintEl.textContent='↺ 已恢复到求解前的初始局面';
+  }else{
+    resetSolveState();
+    hintEl.textContent='↺ 已重置';
+  }
+}
+function toggleAuto(){
+  if(solving) return;
+  if(!solved){ toast('请先求解'); return; }
+  if(autoTimer){ clearAuto(); return; }
+  if(solved.total>0 && pathIndex>=solved.total-1){
+    toast('已经解完，点「重置局面」可重新演示');
+    return;
+  }
+  autoTimer=setInterval(()=>{
+    if(pathIndex>=solved.total-1){ clearAuto(); return; }
+    nextStep();
+  }, 700);
+  document.getElementById('btnAuto').textContent='⏸ 暂停';
+}
+
+/* ==================== 预设局面 / 随机局面 ==================== */
+const PRESETS={
+  '横刀立马':'1442144235563786900a',
+  '横刀(镜像)':'2441244165536873a009'
+};
+
+function overlapWith(list,p){
+  for(const q of list){
+    if(p.r < q.r+q.h && p.r+p.h > q.r && p.c < q.c+q.w && p.c+p.w > q.c) return true;
+  }
+  return false;
+}
+
+function loadPieces(pc){
+  clearBoard();
+  pieces=pc.map(p=>({...p}));
+  nextId=1;
+  for(const p of pieces) nextId=Math.max(nextId, p.id+1);
+  selectedId=null;
+  render();
+}
+function loadFromString(str){
+  if(str.length!==20){ toast('预设数据错误'); return; }
+  const grid=str.split('');
+  const placed=new Set();
+  const pc=[];
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++){
+    const ch=grid[r*4+c];
+    if(ch==='0'||placed.has(r*4+c)) continue;
+    let w=1,h=1;
+    if(c+1<COLS && grid[r*4+c+1]===ch) w=2;
+    if(r+1<ROWS && grid[(r+1)*4+c]===ch) h=2;
+    const type = (w===2&&h===2)?'A' : (w===2&&h===1)?'B' : (w===1&&h===2)?'V' : 'S';
+    pc.push({id:idForChar(ch), type, w, h, r, c});
+    for(let rr=r;rr<r+h;rr++) for(let cc=c;cc<c+w;cc++) placed.add(rr*4+cc);
+  }
+  loadPieces(pc);
+}
+function loadPreset(name){
+  clearBoard();
+  loadFromString(PRESETS[name]);
+  hintEl.textContent='已加载「'+name+'」布局，点击「求解」开始';
+}
+
+function genRandom(){
+  const types=[];
+  types.push('B');
+  if(Math.random()<0.7) types.push('B');
+  const vCount=Math.floor(Math.random()*4); // 0-3
+  for(let i=0;i<vCount;i++) types.push('V');
+  const sCount=2+Math.floor(Math.random()*3); // 2-4
+  for(let i=0;i<sCount;i++) types.push('S');
+  const all=[{type:'A',w:2,h:2}, ...types.map(t=>({type:t, w:TYPE_META[t].w, h:TYPE_META[t].h}))];
+  const placed=[];
+  for(const meta of all){
+    let ok=false;
+    for(let t=0;t<60;t++){
+      const r=Math.floor(Math.random()*ROWS), c=Math.floor(Math.random()*COLS);
+      const p={...meta, r, c};
+      if(r+p.h<=ROWS && c+p.w<=COLS && !overlapWith(placed,p)){ placed.push(p); ok=true; break; }
+    }
+    if(!ok) return null;
+  }
+  const pc=[]; let id=1;
+  for(const p of placed) pc.push({id:id++, type:p.type, w:p.w, h:p.h, r:p.r, c:p.c});
+  return pc;
+}
+
+/* 同步快速 BFS：只用于验证随机局面是否可解 */
+function bfsMoves(pc, maxStates){
+  const staticInfo=pc.map(p=>({w:p.w,h:p.h,type:p.type}));
+  const staticIds=pc.map(p=>p.id);
+  const n=pc.length;
+  const caoIdx=pc.findIndex(p=>p.type==='A');
+  if(caoIdx<0) return null;
+  const startRaw=new Int16Array(n*2);
+  pc.forEach((p,i)=>{ startRaw[i*2]=p.r; startRaw[i*2+1]=p.c; });
+  const startPos=normPos(startRaw, staticInfo, n);
+  const isWin=pos=>pos[caoIdx*2]===3 && pos[caoIdx*2+1]===1;
+  if(isWin(startPos)) return [];
+  function posKey(pos){
+    const g=new Array(20).fill('0');
+    for(let i=0;i<n;i++){
+      const r=pos[i*2], c=pos[i*2+1], w=staticInfo[i].w, h=staticInfo[i].h;
+      const ch=TYPE_CH[staticInfo[i].type];
+      for(let rr=r;rr<r+h;rr++) for(let cc=c;cc<c+w;cc++) g[rr*4+cc]=ch;
+    }
+    return g.join('');
+  }
+  function buildGrid(pos){
+    const g=new Array(20).fill('0');
+    for(let i=0;i<n;i++){
+      const r=pos[i*2], c=pos[i*2+1], w=staticInfo[i].w, h=staticInfo[i].h;
+      const ch=charForId(staticIds[i]);
+      for(let rr=r;rr<r+h;rr++) for(let cc=c;cc<c+w;cc++) g[rr*4+cc]=ch;
+    }
+    return g;
+  }
+  const startKey=posKey(startPos);
+  const visited=new Set([startKey]);
+  const parent=new Map();
+  const queue=[startPos];
+  let head=0;
+  while(head<queue.length){
+    const pos=queue[head++];
+    const key=posKey(pos);
+    const grid=buildGrid(pos);
+    for(let i=0;i<n;i++){
+      const slides=allSlideTargets(pos,grid,staticInfo,n,i);
+      for(let s=0;s<slides.length;s++){
+        const np=pos.slice(); np[i*2]=slides[s][0]; np[i*2+1]=slides[s][1];
+        const npn=normPos(np, staticInfo, n);
+        const nk=posKey(npn);
+        if(visited.has(nk)) continue;
+        visited.add(nk);
+        parent.set(nk,{prev:key,type:staticInfo[i].type,srcR:pos[i*2],srcC:pos[i*2+1],r:slides[s][0],c:slides[s][1]});
+        if(visited.size>maxStates) return null;
+        if(isWin(npn)){
+          const moves=[]; let k=nk;
+          while(parent.has(k)){ const rec=parent.get(k); moves.push({type:rec.type,srcR:rec.srcR,srcC:rec.srcC,r:rec.r,c:rec.c}); k=rec.prev; }
+          moves.reverse(); return moves;
+        }
+        queue.push(npn);
+      }
+    }
+  }
+  return null;
+}
+
+function randomLayout(){
+  for(let attempt=0; attempt<50; attempt++){
+    const layout=genRandom();
+    if(!layout) continue;
+    const moves=bfsMoves(layout, 120000);
+    if(moves!==null){
+      loadPieces(layout);
+      hintEl.textContent='🎲 随机可解局面（第 '+(attempt+1)+' 次尝试生成成功），点击「求解」';
+      toast('随机可解局生成成功', true);
+      return;
+    }
+  }
+  toast('随机生成失败，请再试一次');
+}
+
+/* ==================== 本地存储 ==================== */
+const STORE_KEY='huarongdao-save-v1';
+function saveBoard(){
+  if(pieces.length===0){ toast('没有可保存的局面'); return; }
+  try{
+    localStorage.setItem(STORE_KEY, JSON.stringify(pieces));
+    toast('💾 局面已保存到本地（下次打开可读取）');
+  }catch(e){ toast('保存失败：'+e.message); }
+}
+function loadBoard(){
+  try{
+    const raw=localStorage.getItem(STORE_KEY);
+    if(!raw){ toast('还没有保存过的局面'); return; }
+    const data=JSON.parse(raw);
+    const pc=[];
+    for(const d of data){
+      if(!d || !TYPE_META[d.type] || d.r===undefined || d.c===undefined) continue;
+      const p={id:d.id||0, type:d.type, w:TYPE_META[d.type].w, h:TYPE_META[d.type].h, r:d.r, c:d.c};
+      if(p.r<0||p.c<0||p.r+p.h>ROWS||p.c+p.w>COLS) continue;
+      if(overlapWith(pc,p)) continue;
+      pc.push(p);
+    }
+    if(pc.length===0){ toast('保存的数据无效'); return; }
+    loadPieces(pc);
+    hintEl.textContent='📂 已读取本地保存的局面';
+    toast('📂 已读取保存的局面');
+  }catch(e){ toast('读取失败：'+e.message); }
+}
+
+/* ==================== 事件绑定 & 初始化 ==================== */
+document.getElementById('btnSolve').addEventListener('click', solveBoard);
+document.getElementById('btnNext').addEventListener('click', nextStep);
+document.getElementById('btnPrev').addEventListener('click', prevStep);
+document.getElementById('btnAuto').addEventListener('click', toggleAuto);
+document.getElementById('btnReset').addEventListener('click', resetBoard);
+document.getElementById('btnPreset').addEventListener('click', ()=>loadPreset('横刀立马'));
+document.getElementById('btnMirror').addEventListener('click', ()=>loadPreset('横刀(镜像)'));
+document.getElementById('btnRandom').addEventListener('click', randomLayout);
+document.getElementById('btnSave').addEventListener('click', saveBoard);
+document.getElementById('btnLoad').addEventListener('click', loadBoard);
+
+renderGrid();
+loadPreset('横刀立马');
+</script>
+</body>
+</html>
